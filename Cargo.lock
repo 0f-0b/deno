@@ -2995,6 +2995,7 @@ dependencies = [
  "base64 0.22.1",
  "boxed_error",
  "brotli",
+ "brotli-decompressor",
  "bytes",
  "cc",
  "deno_ast",

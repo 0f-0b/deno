@@ -164,8 +164,6 @@ fn v8_init(
   }
 
   let base_flags = concat!(
-    " --turbo_fast_api_calls",
-    " --harmony-temporal",
     " --js-source-phase-imports",
     " --js-defer-import-eval",
     // Installs a native `queueMicrotask` on the global object, letting us
