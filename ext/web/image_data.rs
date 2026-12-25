@@ -45,6 +45,11 @@ pub enum ImageDataError {
     "Failed to construct 'ImageData': the input data length is not equal to (4 * width * height)"
   )]
   WrongLength,
+  #[class("DOMExceptionIndexSizeError")]
+  #[error(
+    "Failed to construct 'ImageData': The requested image size exceeds the supported range."
+  )]
+  HeightOverflow,
   #[class("DOMExceptionInvalidStateError")]
   #[error(
     "Failed to construct 'ImageData': Uint8ClampedArray must use rgba-unorm8 pixelFormat."
@@ -55,8 +60,8 @@ pub enum ImageDataError {
     "Failed to construct 'ImageData': Float16Array must use rgba-float16 pixelFormat."
   )]
   Float16NeedsFloat16,
-  #[class(generic)]
-  #[error("Failed to allocate ImageData backing store")]
+  #[class(range)]
+  #[error("Array buffer allocation failed")]
   AllocationFailed,
 }
 
@@ -253,6 +258,17 @@ impl ImageData {
       let settings_value = arg3.unwrap_or_else(|| v8::undefined(scope).into());
       let settings = convert_settings(scope, settings_value, "Argument 4")?;
 
+      if arg0_is_uint8_clamped
+        && !matches!(settings.pixel_format, ImageDataPixelFormat::RgbaUnorm8)
+      {
+        return Err(ImageDataError::Uint8ClampedNeedsUnorm);
+      }
+      if arg0_is_float16
+        && !matches!(settings.pixel_format, ImageDataPixelFormat::RgbaFloat16)
+      {
+        return Err(ImageDataError::Float16NeedsFloat16);
+      }
+
       // Match `TypedArrayPrototypeGetLength` semantics: element count, not
       // byte count.
       let data_length = data.length();
@@ -266,41 +282,27 @@ impl ImageData {
       if source_width == 0 {
         return Err(ImageDataError::ZeroWidth);
       }
-      if let Some(h) = source_height
-        && h == 0
-      {
+      if source_height == Some(0) {
         return Err(ImageDataError::ZeroHeight);
       }
       let pixel_count = data_length / 4;
       if pixel_count % source_width as usize != 0 {
         return Err(ImageDataError::NotMultipleOfRow);
       }
-      let derived_height = (pixel_count / source_width as usize) as u32;
-      if let Some(h) = source_height
-        && h != derived_height
-      {
+      let derived_height = (pixel_count / source_width as usize)
+        .try_into()
+        .map_err(|_| ImageDataError::HeightOverflow)?;
+      if source_height.is_some_and(|h| h != derived_height) {
         return Err(ImageDataError::WrongLength);
-      }
-
-      if arg0_is_uint8_clamped
-        && !matches!(settings.pixel_format, ImageDataPixelFormat::RgbaUnorm8)
-      {
-        return Err(ImageDataError::Uint8ClampedNeedsUnorm);
-      }
-      if arg0_is_float16
-        && !matches!(settings.pixel_format, ImageDataPixelFormat::RgbaFloat16)
-      {
-        return Err(ImageDataError::Float16NeedsFloat16);
       }
 
       let color_space =
         settings.color_space.unwrap_or(PredefinedColorSpace::Srgb);
-      let height = source_height.unwrap_or(derived_height);
       let data_obj: v8::Local<v8::Object> = data.into();
 
       Ok(ImageData {
         width: source_width,
-        height,
+        height: derived_height,
         pixel_format: settings.pixel_format,
         color_space,
         data: v8::TracedReference::new(scope, data_obj),
